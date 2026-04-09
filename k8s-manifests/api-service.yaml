@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: farmlytics-api
+  namespace: farmlytics
+  labels:
+    app: farmlytics-api
+    app.kubernetes.io/name: farmlytics-api
+    app.kubernetes.io/part-of: farmlytics
+spec:
+  type: ClusterIP
+  selector:
+    app: farmlytics-api
+  ports:
+    - port: 80
+      targetPort: 3000
+      protocol: TCP
+      name: http

@@ -1,0 +1,445 @@
+# Farmlytics EKS Infrastructure — Industry-Grade Plan of Action
+
+## 1. Project Context & Objective
+
+**Project:** Farmlytics — Cattle Health Monitoring System (POC)
+**Region:** `ap-south-1` (Mumbai, India)
+**Managed By:** Terraform (IaC)
+**State Backend:** S3 (`farmlytics-eks-terraform-state`) with native S3 locking
+
+### What This System Does
+Monitors cattle health in real-time using IoT sensors. Sensors collect temperature, heartbeat, location, and age data from each cattle. The system:
+1. **Ingests** telemetry data via SQS → Lambda → DynamoDB
+2. **Serves** latest data to a UI via API Gateway → Lambda → DynamoDB
+3. **Runs** containerized microservices (API + MQTT broker) on EKS
+4. **Monitors** all serverless functions via CloudWatch
+
+### Architecture Decision Records
+
+| Decision | Choice | Rationale |
+|---|---|---|
+| Compute | EKS (Kubernetes) | Container orchestration for API + MQTT services |
+| Instance type | `t4g.medium` (ARM64) | 40% cheaper than x86, sufficient for POC |
+| Serverless | Lambda (Python 3.12) | Event-driven processing, zero idle cost |
+| Database | DynamoDB (on-demand) | Serverless, auto-scaling, perfect for telemetry key-value data |
+| Messaging | SQS | Decouples IoT ingestion from processing, handles bursts |
+| API | HTTP API Gateway | Lower latency & cost than REST API, sufficient for GET queries |
+| IaC | Terraform modules | Reusable, testable, version-controlled infrastructure |
+
+---
+
+## 2. Networking — VPC & Subnets
+
+### 2.1 VPC Configuration
+
+| Property | Value | Detail |
+|---|---|---|
+| CIDR | `10.99.0.0/16` | 65,536 IP addresses, separate from cattle-infra (`10.98.32.0/20`) |
+| IPv6 | Enabled | Amazon-assigned IPv6 CIDR block |
+| DNS Hostnames | Enabled | Required for EKS, ECR, and service discovery |
+| DNS Support | Enabled | Resolves AWS service endpoints within VPC |
+
+**Why this CIDR?** Avoids overlap with the existing cattle-infrastructure VPC (`10.98.x.x`). The `/16` gives plenty of room for future expansion.
+
+### 2.2 Subnet Layout
+
+Each subnet is a `/24` (256 IPs, ~251 usable after AWS reserves 5).
+
+| Subnet | CIDR | AZ | Purpose | Internet Access |
+|---|---|---|---|---|
+| Public-1 | `10.99.0.0/24` | `ap-south-1a` | NAT GW, Bastion, ALB/NLB | Direct (IGW) |
+| Public-2 | `10.99.1.0/24` | `ap-south-1b` | HA for load balancers | Direct (IGW) |
+| Private-App-1 | `10.99.2.0/24` | `ap-south-1a` | EKS nodes, Lambda | Outbound only (NAT) |
+| Private-App-2 | `10.99.3.0/24` | `ap-south-1b` | EKS nodes (HA) | Outbound only (NAT) |
+| Private-DB-1 | `10.99.4.0/24` | `ap-south-1a` | Reserved for databases | Outbound only (NAT) |
+| Private-DB-2 | `10.99.5.0/24` | `ap-south-1b` | Reserved for databases (HA) | Outbound only (NAT) |
+
+**EKS Tags on Subnets:**
+- Public subnets: `kubernetes.io/role/elb = 1` (for external load balancers)
+- Private-app subnets: `kubernetes.io/role/internal-elb = 1` (for internal load balancers)
+- Both: `kubernetes.io/cluster/farmlytics-eks-cluster = shared`
+
+### 2.3 Gateways
+
+| Resource | Purpose | Details |
+|---|---|---|
+| **Internet Gateway** | Public subnet internet access | Attached to VPC, used by public route table |
+| **NAT Gateway** | Private subnet outbound internet | Placed in public-1 subnet, has dedicated Elastic IP |
+| **Elastic IP (NAT)** | Static IP for NAT Gateway | `domain = vpc`, persists across recreations |
+
+**Why single NAT?** Cost optimization for POC. Production would have one NAT per AZ for HA.
+
+### 2.4 Route Tables
+
+| Route Table | Routes | Associated Subnets |
+|---|---|---|
+| **Public RT** | `0.0.0.0/0 → IGW`, `::/0 → IGW` (IPv6) | Public-1, Public-2 |
+| **Private App RT** | `0.0.0.0/0 → NAT GW` | Private-App-1, Private-App-2 |
+| **Private DB RT** | `0.0.0.0/0 → NAT GW` | Private-DB-1, Private-DB-2 |
+
+---
+
+## 3. Security & Access — Bastion Host
+
+### 3.1 EC2 Instance
+
+| Property | Value | Rationale |
+|---|---|---|
+| AMI | Amazon Linux 2023 (ARM64) | Latest, hardened, auto-patched |
+| Instance type | `t4g.micro` | Minimal cost for jump box |
+| Subnet | Public-1 | Needs public IP for SSH access |
+| Public IP | Via Elastic IP | Static, survives stop/start |
+| Root volume | 8 GB gp3, encrypted | Minimal, encrypted at rest |
+| IMDSv2 | Required (hop limit=1) | Prevents SSRF credential theft |
+| Monitoring | Detailed (1-min) | Better visibility into bastion health |
+
+### 3.2 Security Group Rules
+
+| Direction | Protocol | Port | Source | Purpose |
+|---|---|---|---|---|
+| Ingress | TCP | 22 | Specified CIDRs only | SSH (disabled by default — empty CIDR list) |
+| Ingress | TCP | 22 | Specified IPv6 CIDRs | SSH over IPv6 (disabled by default) |
+| Egress | All | All | `0.0.0.0/0` | Internet access for updates, kubectl |
+| Egress | All | All | `::/0` | IPv6 egress |
+
+> [!IMPORTANT]
+> **SSH is locked down by default.** The `bastion_allowed_cidr_blocks` is empty (`[]`). You must add your IP to allow SSH. For security, use **SSM Session Manager** instead (pre-configured via IAM role).
+
+### 3.3 IAM Role & Policies
+
+| Policy | Purpose |
+|---|---|
+| `AmazonSSMManagedInstanceCore` | AWS Systems Manager Session Manager access |
+
+### 3.4 User Data Bootstrap
+
+The bastion auto-installs on first boot:
+- `kubectl` (ARM64 binary from kubernetes.io)
+- `helm` (via official install script)
+- System tools: `htop`, `vim`, `wget`, `curl`, `git`, `jq`, `tree`, `net-tools`, `telnet`, `nc`
+- SSH hardening: root login disabled, password auth disabled
+
+---
+
+## 4. EKS Platform
+
+### 4.1 EKS Cluster
+
+| Property | Value | Detail |
+|---|---|---|
+| Name | `farmlytics-eks-cluster` | |
+| Version | `1.33` | Latest Kubernetes version |
+| Subnets | Private-App-1, Private-App-2 | Control plane ENIs in private subnets |
+| Private endpoint | Enabled | kubectl from within VPC (bastion) |
+| Public endpoint | Enabled | kubectl from internet (for CI/CD, local dev) |
+| Public access CIDRs | `0.0.0.0/0` | Open for POC; restrict in production |
+| Logging | api, audit, authenticator | Control plane logs to CloudWatch |
+
+### 4.2 Cluster IAM Role
+
+| Policy | Purpose |
+|---|---|
+| `AmazonEKSClusterPolicy` | Core EKS permissions |
+| `AmazonEKSVPCResourceController` | Pod networking, security groups for pods |
+
+### 4.3 Cluster Security Group
+
+| Direction | Protocol | Port | Source | Purpose |
+|---|---|---|---|---|
+| Ingress | TCP | 443 | VPC CIDR (`10.99.0.0/16`) | kubectl, worker node communication |
+| Egress | All | All | `0.0.0.0/0` | Outbound for pulling images, etc. |
+
+### 4.4 Managed Node Group
+
+| Property | Value | Detail |
+|---|---|---|
+| Instance type | `t4g.medium` (2 vCPU, 4 GB RAM) | ARM64, cost-effective |
+| AMI | `AL2023_ARM_64_STANDARD` | Amazon Linux 2023 for EKS |
+| Scaling | min=1, desired=2, max=3 | Auto-scales based on demand |
+| Capacity | ON_DEMAND | Reliable for POC; SPOT for cost savings |
+| Disk | 30 GB gp3, encrypted | Container images + runtime |
+| IMDSv2 | Required (hop limit=2) | Hop limit 2 for container access to IMDS |
+| Update strategy | max_unavailable=1 | Rolling updates, 1 node at a time |
+
+### 4.5 Node Group IAM Role (4 policies)
+
+| Policy | Purpose |
+|---|---|
+| `AmazonEKSWorkerNodePolicy` | Core worker node permissions |
+| `AmazonEKS_CNI_Policy` | VPC CNI plugin — assigns IPs to pods |
+| `AmazonEC2ContainerRegistryReadOnly` | Pull images from ECR |
+| `AmazonSSMManagedInstanceCore` | SSM access to worker nodes |
+
+### 4.6 Container Registries (ECR)
+
+| Repository | Image | Settings |
+|---|---|---|
+| `farmlytics-eks-cluster-api` | Farmlytics Node.js API | Scan-on-push, AES256, keep 10 images |
+| `farmlytics-eks-cluster-mqtt` | Eclipse Mosquitto MQTT | Scan-on-push, AES256, keep 10 images |
+
+### 4.7 Kubernetes Workloads
+
+**Namespace:** `farmlytics`
+
+| Deployment | Image | Replicas | CPU | Memory | Health Check |
+|---|---|---|---|---|---|
+| `farmlytics-api` | ECR api repo | 2 | 100m–500m | 128Mi–512Mi | HTTP `/health:3000` |
+| `mqtt-broker` | `eclipse-mosquitto:2` | 1 | 100m–500m | 128Mi–256Mi | TCP `:1883` |
+
+| Service | Type | Port | Target |
+|---|---|---|---|
+| `farmlytics-api` | ClusterIP | 80 → 3000 | Farmlytics API pods |
+| `mqtt-broker` | ClusterIP | 1883 → 1883 | MQTT pod |
+
+---
+
+## 5. Serverless Data Pipeline
+
+### 5.1 S3 Bucket
+
+| Property | Value |
+|---|---|
+| Name | `farmlytics-eks-cluster-cattle-data` |
+| Versioning | Enabled |
+| Encryption | AES256 (SSE-S3) with bucket key |
+| Public access | All blocked (ACLs + policy) |
+| Force delete | Enabled (POC convenience) |
+
+### 5.2 DynamoDB Table
+
+| Property | Value | Detail |
+|---|---|---|
+| Table name | `FarmlyticsCattleTelemetry` | |
+| Partition key | `cattleId` (String) | Unique cattle identifier |
+| Sort key | `timestamp` (String) | ISO 8601 timestamp for time-series |
+| Billing | PAY_PER_REQUEST | No capacity planning needed, auto-scales |
+| PITR | Enabled | Point-in-time recovery for data protection |
+| Encryption | AWS-managed key (SSE) | Data encrypted at rest |
+
+**Why `cattleId` + `timestamp`?** Enables efficient queries like "get all readings for cattle C001 sorted by time" and "get the latest reading for C001" (ScanIndexForward=False, Limit=1).
+
+### 5.3 SQS Queue
+
+| Property | Value | Detail |
+|---|---|---|
+| Name | `farmlytics-eks-cluster-cattle-telemetry` | |
+| Visibility timeout | 60 seconds | Must be ≥ Lambda timeout (30s) × 2 |
+| Message retention | 4 days (345,600s) | Messages kept if Lambda is down |
+| Long polling | 10 seconds | Reduces empty receives, lowers cost |
+
+### 5.4 Processor Lambda (SQS → DynamoDB)
+
+| Property | Value |
+|---|---|
+| Function name | `farmlytics-eks-cluster-cattle-telemetry` |
+| Runtime | Python 3.12 |
+| Handler | `index.lambda_handler` |
+| Timeout | 30 seconds |
+| Memory | 128 MB |
+| Trigger | SQS (batch size 10) |
+| Environment | `DYNAMODB_TABLE = FarmlyticsCattleTelemetry` |
+| Log retention | 14 days |
+
+**IAM Permissions:**
+- `dynamodb:*` on `FarmlyticsCattleTelemetry` table ARN
+- `sqs:*` on cattle-telemetry queue ARN
+- `logs:CreateLogGroup/Stream/PutEvents` on `arn:aws:logs:*:*:*`
+
+**Processing Logic:**
+```
+For each SQS message:
+  1. Parse JSON body
+  2. Extract: cattleId, timestamp, location, age, temperature, heartbeat
+  3. Convert numbers to Decimal (DynamoDB requirement)
+  4. Calculate status: temperature < 39.5°C → "Healthy", else → "At Risk"
+  5. PutItem to DynamoDB
+```
+
+### 5.5 Query Lambda (API Gateway → DynamoDB)
+
+| Property | Value |
+|---|---|
+| Function name | `farmlytics-eks-cluster-cattle-query` |
+| Runtime | Python 3.12 |
+| Handler | `index.lambda_handler` |
+| Timeout | 30 seconds |
+| Memory | 128 MB |
+| Trigger | API Gateway (HTTP API proxy) |
+| Environment | `TABLE_NAME = FarmlyticsCattleTelemetry` |
+| Log retention | 14 days |
+
+**IAM Permissions:**
+- `dynamodb:*` on `FarmlyticsCattleTelemetry` table ARN
+- `logs:CreateLogGroup/Stream/PutEvents` on `arn:aws:logs:*:*:*`
+
+**Query Logic:**
+```
+1. Extract cattleId from queryStringParameters
+2. Query DynamoDB: KeyConditionExpression = "cattleId = :cid"
+   ScanIndexForward = False (newest first)
+   Limit = 1 (only latest record)
+3. Convert Decimal → float for JSON serialization
+4. Return HTTP 200 with JSON body (or 404 if no data)
+```
+
+### 5.6 API Gateway
+
+| Property | Value |
+|---|---|
+| Name | `farmlytics-eks-cluster-cattle-api` |
+| Protocol | HTTP (not REST — lower cost, lower latency) |
+| Route | `GET /cattle` |
+| Integration | AWS_PROXY to Query Lambda |
+| Payload format | 2.0 |
+| Stage | `$default` (auto-deploy) |
+| CORS origins | `*` (all origins for POC) |
+| CORS methods | `GET` |
+| CORS headers | `Content-Type`, `Authorization` |
+| Access logging | CloudWatch, structured JSON format |
+
+**How the UI calls it:**
+```
+GET https://<random-id>.execute-api.ap-south-1.amazonaws.com/cattle?cattleId=C001
+```
+
+---
+
+## 6. Observability — CloudWatch
+
+### 6.1 Alarms
+
+| Alarm | Function | Metric | Threshold | Period |
+|---|---|---|---|---|
+| Processor Errors | Processor Lambda | `Errors` | ≥ 1 | 5 min |
+| Processor Throttles | Processor Lambda | `Throttles` | ≥ 1 | 5 min |
+| Query Errors | Query Lambda | `Errors` | ≥ 1 | 5 min |
+| Query Throttles | Query Lambda | `Throttles` | ≥ 1 | 5 min |
+
+All alarms use `treat_missing_data = notBreaching` (no alarm when Lambda isn't called).
+
+### 6.2 Dashboard
+
+**Name:** `farmlytics-eks-cluster-lambda-dashboard`
+
+| Panel | Position | Metric | Stat |
+|---|---|---|---|
+| Invocations | Top-left | `Invocations` for both Lambdas | Sum |
+| Errors | Top-right | `Errors` for both Lambdas | Sum |
+| Duration | Bottom-left | `Duration` for both Lambdas | Average |
+| Throttles | Bottom-right | `Throttles` for both Lambdas | Sum |
+
+---
+
+## 7. Terraform State Management
+
+| Property | Value |
+|---|---|
+| Backend | S3 |
+| Bucket | `farmlytics-eks-terraform-state` |
+| Key | `eks-infra/terraform.tfstate` |
+| Region | `ap-south-1` |
+| Encryption | Enabled (KMS) |
+| Locking | S3-native (`use_lockfile = true`) |
+| Versioning | Enabled (bucket-level) |
+| Public access | All blocked |
+
+**Setup script** ([scripts/setup-backend.sh](file:///d:/Farmlytics-infra-gitlab%20-%20Copy/farmlytics-eks-infra/scripts/setup-backend.sh)) creates the bucket with KMS encryption, versioning, and public access block.
+
+---
+
+## 8. Deployment Runbook
+
+### Pre-Deployment Checklist
+- [ ] AWS CLI configured with appropriate credentials
+- [ ] Terraform ≥ 1.0 installed
+- [ ] S3 backend bucket created (`bash scripts/setup-backend.sh`)
+- [ ] EC2 key pair `farmlytics-eks-key` exists in `ap-south-1`
+
+### Deployment Commands
+```bash
+# 1. Initialize (downloads providers + modules)
+terraform init
+
+# 2. Validate syntax
+terraform validate
+
+# 3. Plan (review what will be created)
+terraform plan -out=tfplan
+
+# 4. Apply
+terraform apply tfplan
+
+# 5. Configure kubectl
+aws eks update-kubeconfig --name farmlytics-eks-cluster --region ap-south-1
+
+# 6. Deploy K8s workloads
+kubectl apply -f k8s-manifests/namespace.yaml
+kubectl apply -f k8s-manifests/
+
+# 7. Verify
+kubectl get pods -n farmlytics
+terraform output api_gateway_cattle_url
+```
+
+### Post-Deployment Verification
+```bash
+# Test ingestion pipeline
+aws sqs send-message \
+  --queue-url $(terraform output -raw sqs_queue_url) \
+  --message-body '{"cattleId":"C001","timestamp":"2026-02-27T17:00:00Z","location":"Farm-A","age":3.5,"temperature":38.2,"heartbeat":72}'
+
+# Test query API
+curl "$(terraform output -raw api_gateway_cattle_url)?cattleId=C001"
+
+# Check CloudWatch dashboard
+echo "Dashboard: $(terraform output -raw cloudwatch_dashboard_name)"
+```
+
+### Rollback Strategy
+```bash
+# Rollback to previous state
+terraform plan -destroy -target=module.cloudwatch
+terraform plan -destroy -target=module.api_gateway
+terraform plan -destroy -target=module.lambda_query
+# ... selectively destroy problematic modules
+
+# Full rollback
+terraform destroy
+```
+
+---
+
+## 9. Cost Estimation (ap-south-1, Monthly)
+
+| Resource | Estimated Cost | Notes |
+|---|---|---|
+| EKS Cluster | ~$73 | Control plane (fixed) |
+| 2× t4g.medium nodes | ~$48 | On-demand pricing |
+| NAT Gateway | ~$32 + data | Fixed + per-GB processed |
+| Bastion (t4g.micro) | ~$6 | Running 24/7 |
+| DynamoDB | ~$0–5 | PAY_PER_REQUEST, depends on usage |
+| Lambda (both) | ~$0–1 | First 1M requests free |
+| API Gateway | ~$0–1 | First 1M requests free |
+| SQS | ~$0 | First 1M requests free |
+| S3 | ~$0–1 | Minimal storage |
+| CloudWatch | ~$3 | Alarms + dashboard |
+| ECR | ~$0–1 | Storage only |
+| **Total** | **~$163–170/mo** | POC estimate |
+
+> [!TIP]
+> To reduce costs: stop bastion when not needed, use SPOT instances for nodes, disable NAT Gateway during non-business hours.
+
+---
+
+## 10. Security Summary
+
+| Layer | Measure |
+|---|---|
+| **Network** | Private subnets for EKS + DB, public only for bastion/NAT |
+| **Encryption at rest** | gp3 volumes, DynamoDB SSE, S3 AES256, ECR AES256 |
+| **Encryption in transit** | HTTPS for API Gateway, TLS for EKS API server |
+| **IAM** | Least-privilege roles per service, no `*` on resource ARNs (scoped to specific table/queue) |
+| **Instance security** | IMDSv2 enforced, root login disabled, password auth disabled |
+| **Container security** | ECR scan-on-push, non-root container user |
+| **State security** | S3 backend with KMS, versioning, public access blocked |
+| **API security** | CORS configured, access logging enabled |

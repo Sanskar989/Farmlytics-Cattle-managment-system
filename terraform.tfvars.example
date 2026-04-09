@@ -1,0 +1,98 @@
+# AWS Configuration
+aws_region = "ap-south-1"
+
+# VPC Configuration (new VPC, separate from cattle-infra)
+vpc_cidr = "10.99.0.0/16"
+vpc_name = "farmlytics-eks-vpc"
+
+# IPv6 Configuration
+enable_ipv6                     = true
+assign_ipv6_cidr_block          = true
+assign_ipv6_address_on_creation = true
+
+# Subnet Configuration
+public_subnet_count      = 2
+private_app_subnet_count = 2
+private_db_subnet_count  = 2
+
+# CIDR Configuration
+public_subnet_cidr_offset      = 0
+private_app_subnet_cidr_offset = 2
+private_db_subnet_cidr_offset  = 4
+subnet_cidr_bits               = 8 # /24 subnets
+
+# Availability Zones
+az_suffixes = ["a", "b"]
+
+# NAT Gateway Configuration
+enable_nat_gateway = true
+
+# Bastion Host Configuration
+enable_bastion_host   = false # Disabled due to EIP limit (AddressLimitExceeded)
+bastion_instance_type = "t4g.micro"
+bastion_key_name      = "farmlytics-eks-key"
+
+# Bastion Host Security
+bastion_allowed_cidr_blocks      = [] # No IPv4 access by default
+bastion_allowed_ipv6_cidr_blocks = [] # No IPv6 access by default
+
+# EKS Configuration
+eks_cluster_name    = "farmlytics-eks-cluster"
+eks_cluster_version = "1.33"
+
+eks_endpoint_private_access = true
+eks_endpoint_public_access  = true
+
+# EKS Node Group
+eks_node_instance_types = ["t4g.medium"]
+eks_node_min_size       = 1
+eks_node_desired_size   = 2
+eks_node_max_size       = 3
+eks_node_disk_size      = 30
+eks_node_capacity_type  = "ON_DEMAND"
+
+# Common Tags
+common_tags = {
+  Project     = "Farmlytics"
+  Environment = "POC"
+  ManagedBy   = "Terraform"
+  Owner       = "Infrastructure Team"
+}
+
+# Project specific tags
+project_tags = {
+  ProjectName = "Farmlytics"
+  ProjectType = "POC"
+  CostCenter  = "Farmlytics-POC"
+}
+
+# S3 Configuration
+enable_s3 = true
+
+# DynamoDB Configuration
+enable_dynamodb     = true
+dynamodb_table_name = "FarmlyticsCattleTelemetry"
+
+# SQS Configuration
+enable_sqs = true
+
+# Lambda Configuration
+enable_lambda      = true
+lambda_timeout     = 30
+lambda_memory_size = 128
+
+# Query Lambda Configuration
+enable_lambda_query = true
+
+# API Gateway Configuration
+enable_api_gateway = true
+
+# CloudWatch Configuration
+enable_cloudwatch = true
+
+# Monitoring Configuration (Prometheus + Grafana + Alertmanager)
+enable_monitoring      = true
+grafana_admin_password = "<YOUR_SECURE_PASSWORD>"
+grafana_service_type   = "LoadBalancer"
+prometheus_retention   = "10d"
+enable_alertmanager    = true

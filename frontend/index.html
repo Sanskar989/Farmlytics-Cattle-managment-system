@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Farmalytics — Farm Control Hub</title>
+    <meta name="description" content="Real-time cattle health monitoring command center. Track, manage, and protect your herd.">
+
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+
+    <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+    <!-- Scanline overlay -->
+    <div class="scanline-overlay"></div>
+
+    <!-- Header -->
+    <header class="header" id="header">
+        <div class="header-left">
+            <div class="logo">
+                <div class="logo-icon" style="background:none;border:none;box-shadow:none;width:48px;height:48px;">
+                    <img src="img/farmlytics_logo.png" alt="Farmlytics" style="width:48px;height:48px;border-radius:50%;object-fit:cover;">
+                </div>
+                <div>
+                    <h1>FARMALYTICS</h1>
+                    <span class="header-subtitle">FARM CONTROL HUB</span>
+                </div>
+            </div>
+        </div>
+        <div class="header-center">
+            <div class="system-status">
+                <div class="sys-indicator" id="sysIndicator">
+                    <span class="sys-dot"></span>
+                    <span>SYSTEM ACTIVE</span>
+                </div>
+                <div class="sys-time" id="sysTime"></div>
+                <div class="refresh-countdown" id="refreshCountdown" title="Auto-refresh countdown">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                    <span id="countdownText">30s</span>
+                </div>
+            </div>
+        </div>
+        <div class="header-right">
+            <button class="header-btn" id="alertBellBtn" title="Alerts">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                <span class="alert-badge" id="alertBadge">0</span>
+            </button>
+            <button class="header-btn btn-add" id="addCattleBtn" title="Add Cattle">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                <span>Add Cattle</span>
+            </button>
+            <button class="header-btn btn-export" id="exportBtn" title="Export CSV">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Export</span>
+            </button>
+        </div>
+    </header>
+
+    <!-- Main Layout -->
+    <div class="layout">
+        <!-- Left: Main Content -->
+        <main class="main-content">
+            <!-- Stats Cards -->
+            <section class="stats-grid">
+                <div class="stat-card glow-cyan">
+                    <div class="stat-ring">
+                        <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="none" stroke="rgba(6,182,212,0.15)" stroke-width="3"/><circle cx="18" cy="18" r="16" fill="none" stroke="#06b6d4" stroke-width="3" stroke-dasharray="100 100" stroke-dashoffset="0" stroke-linecap="round" class="ring-progress" id="ringTotal"/></svg>
+                    </div>
+                    <div class="stat-info">
+                        <span class="stat-label">TOTAL RECORDS</span>
+                        <span class="stat-value mono" id="totalRecords">—</span>
+                    </div>
+                </div>
+                <div class="stat-card glow-green" id="healthyCard" style="cursor: pointer;" title="Click to filter by Healthy">
+                    <div class="stat-ring">
+                        <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="none" stroke="rgba(16,185,129,0.15)" stroke-width="3"/><circle cx="18" cy="18" r="16" fill="none" stroke="#10b981" stroke-width="3" stroke-dasharray="100 100" stroke-dashoffset="50" stroke-linecap="round" class="ring-progress" id="ringHealthy"/></svg>
+                    </div>
+                    <div class="stat-info">
+                        <span class="stat-label">HEALTHY</span>
+                        <span class="stat-value mono healthy" id="healthyCount">—</span>
+                    </div>
+                </div>
+                <div class="stat-card glow-red" id="atRiskCard" style="cursor: pointer;" title="Click to filter by At Risk">
+                    <div class="stat-ring">
+                        <svg viewBox="0 0 36 36"><circle cx="18" cy="18" r="16" fill="none" stroke="rgba(244,63,94,0.15)" stroke-width="3"/><circle cx="18" cy="18" r="16" fill="none" stroke="#f43f5e" stroke-width="3" stroke-dasharray="100 100" stroke-dashoffset="70" stroke-linecap="round" class="ring-progress" id="ringRisk"/></svg>
+                    </div>
+                    <div class="stat-info">
+                        <span class="stat-label">AT RISK</span>
+                        <span class="stat-value mono risk" id="atRiskCount">—</span>
+                    </div>
+                </div>
+                <div class="stat-card glow-amber">
+                    <div class="stat-info">
+                        <span class="stat-label">AVG TEMP</span>
+                        <span class="stat-value mono" id="avgTemp">—</span>
+                    </div>
+                </div>
+                <div class="stat-card glow-pink">
+                    <div class="stat-info">
+                        <span class="stat-label">AVG HEARTBEAT</span>
+                        <span class="stat-value mono" id="avgHeartbeat">—</span>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Cattle Analytics Video -->
+            <section class="panel video-panel">
+                <div class="panel-header"><span class="panel-dot cyan"></span>🎥 Cattle X-Ray Analytics</div>
+                <div class="video-wrap">
+                    <video autoplay muted loop playsinline>
+                        <source src="media/cattle_analytics.mp4" type="video/mp4">
+                        Your browser does not support the video tag.
+                    </video>
+                </div>
+            </section>
+
+            <!-- Charts + Recently Treated -->
+            <section class="charts-grid">
+                <div class="panel">
+                    <div class="panel-header"><span class="panel-dot green"></span>Health Status</div>
+                    <div class="chart-wrap chart-donut"><canvas id="statusChart"></canvas></div>
+                </div>
+                <div class="panel">
+                    <div class="panel-header"><span class="panel-dot cyan"></span>Location Map</div>
+                    <div class="chart-wrap"><canvas id="locationChart"></canvas></div>
+                </div>
+                <div class="panel">
+                    <div class="panel-header"><span class="panel-dot amber"></span>Temp Distribution</div>
+                    <div class="chart-wrap"><canvas id="tempChart"></canvas></div>
+                </div>
+                <div class="panel">
+                    <div class="panel-header"><span class="panel-dot purple"></span>Live Health Trend</div>
+                    <div class="chart-wrap"><canvas id="trendChart"></canvas></div>
+                </div>
+                <div class="panel treated-grid-panel">
+                    <div class="panel-header"><span class="panel-dot" style="background:var(--green);box-shadow:0 0 6px var(--green)"></span>💊 All Treated Cattle</div>
+                    <div class="treated-list" id="treatedList">
+                        <div class="alert-empty">No treatments recorded yet</div>
+                    </div>
+                    <div class="alert-pagination" id="treatedPagination" style="display:none;"></div>
+                </div>
+            </section>
+
+            <!-- Data Table -->
+            <section class="panel table-panel">
+                <div class="table-toolbar">
+                    <div class="toolbar-left">
+                        <h2 class="toolbar-title">Cattle Records</h2>
+                        <span class="record-count mono" id="tableInfo">—</span>
+                    </div>
+                    <div class="toolbar-right">
+                        <!-- Filters -->
+                        <select class="filter-select" id="filterStatus">
+                            <option value="">All Status</option>
+                            <option value="Healthy">✅ Healthy</option>
+                            <option value="At Risk">⚠️ At Risk</option>
+                        </select>
+                        <select class="filter-select" id="filterLocation">
+                            <option value="">All Locations</option>
+                        </select>
+                        <!-- Search -->
+                        <div class="search-box">
+                            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+                            <input type="text" id="searchInput" placeholder="Search ID, location..." autocomplete="off">
+                        </div>
+                        <!-- Bulk Actions -->
+                        <button class="toolbar-btn btn-danger" id="bulkDeleteBtn" disabled title="Delete selected">
+                            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                            <span>Delete (<span id="selectedCount">0</span>)</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="table-wrapper">
+                    <table class="data-table" id="dataTable">
+                        <thead>
+                            <tr>
+                                <th class="th-check"><input type="checkbox" id="selectAll" title="Select all"></th>
+                                <th class="sortable" data-col="cattleId">ID <span class="sort-arrow">↕</span></th>
+                                <th class="sortable" data-col="timestamp">Timestamp <span class="sort-arrow">↕</span></th>
+                                <th class="sortable" data-col="location">Location <span class="sort-arrow">↕</span></th>
+                                <th class="sortable" data-col="age">Age <span class="sort-arrow">↕</span></th>
+                                <th class="sortable" data-col="temperature">Temp <span class="sort-arrow">↕</span></th>
+                                <th class="sortable" data-col="heartbeat">HR <span class="sort-arrow">↕</span></th>
+                                <th>Status</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="tableBody">
+                            <tr class="loading-row"><td colspan="9"><div class="loader"></div> Initializing sensors...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+                <div class="table-footer">
+                    <span class="table-info-text" id="footerInfo">Loading...</span>
+                    <!-- Pagination Controls -->
+                    <div class="pagination-controls" id="paginationControls" style="display: none;">
+                        <button class="toolbar-btn" id="prevPageBtn" disabled>◀ Prev</button>
+                        <span class="page-info" id="pageInfo">Page 1 of 1</span>
+                        <button class="toolbar-btn" id="nextPageBtn" disabled>Next ▶</button>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Right: Alerts Panel -->
+        <aside class="alerts-panel" id="alertsPanel">
+            <div class="alerts-header">
+                <h3>⚡ LIVE ALERTS</h3>
+                <button class="alerts-toggle" id="alertsToggle" title="Collapse">◀</button>
+            </div>
+            <div class="alerts-summary">
+                <div class="alert-summary-item critical">
+                    <span class="alert-summary-count" id="criticalAlerts">0</span>
+                    <span>Critical</span>
+                </div>
+                <div class="alert-summary-item warning">
+                    <span class="alert-summary-count" id="warningAlerts">0</span>
+                    <span>Warning</span>
+                </div>
+            </div>
+            <div class="alerts-list" id="alertsList">
+                <div class="alert-empty">No alerts detected</div>
+            </div>
+            <div class="alert-pagination" id="alertsPagination" style="display:none;"></div>
+        </aside>
+    </div>
+
+    <!-- Add Cattle Modal -->
+    <div class="modal-overlay" id="addModal">
+        <div class="modal lab-modal">
+            <div class="modal-header">
+                <h2>➕ Register New Cattle</h2>
+                <button class="modal-close" id="addModalClose">✕</button>
+            </div>
+            <form class="modal-body" id="addCattleForm">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label class="form-label">Cattle ID (auto-generated)</label>
+                        <input type="text" class="form-input" id="formCattleId" placeholder="Auto-assigned on submit" readonly style="opacity:0.7;cursor:not-allowed;">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Location *</label>
+                        <select class="form-input" id="formLocation" required>
+                            <option value="">Select location</option>
+                            <option value="Barn A">Barn A</option>
+                            <option value="Barn A - Sector 1">Barn A - Sector 1</option>
+                            <option value="Barn A - Sector 2">Barn A - Sector 2</option>
+                            <option value="Barn B">Barn B</option>
+                            <option value="Field North">Field North</option>
+                            <option value="Field South">Field South</option>
+                            <option value="Maternity Ward">Maternity Ward</option>
+                            <option value="Medical Paddock">Medical Paddock</option>
+                            <option value="North Pasture">North Pasture</option>
+                            <option value="Open Pasture">Open Pasture</option>
+                            <option value="South Pasture">South Pasture</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Age (years) *</label>
+                        <input type="number" class="form-input" id="formAge" step="0.01" min="0" max="25" placeholder="e.g. 3.5" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Temperature (°C) *</label>
+                        <input type="number" class="form-input" id="formTemp" step="0.01" min="35" max="43" placeholder="e.g. 38.5" required>
+                        <span class="form-hint" id="tempHint">Normal: 36.5 – 39.5°C</span>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Heartbeat (bpm) *</label>
+                        <input type="number" class="form-input" id="formHeartbeat" step="0.01" min="20" max="200" placeholder="e.g. 72" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Timestamp</label>
+                        <input type="text" class="form-input mono" id="formTimestamp" placeholder="Auto-generated" readonly>
+                    </div>
+                </div>
+                <div class="form-status-preview" id="statusPreview">
+                    Status will be computed from temperature
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="toolbar-btn" id="addModalCancel">Cancel</button>
+                    <button type="submit" class="toolbar-btn btn-primary">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="20 6 9 17 4 12"/></svg>
+                        Register Cattle
+                    </button>
+                </div>
+            </form>
+        </div>
+        </div>
+    </div>
+
+    <!-- Edit Cattle Modal -->
+    <div class="modal-overlay" id="editModal">
+        <div class="modal lab-modal">
+            <div class="modal-header">
+                <h2>✏️ Edit Cattle Record</h2>
+                <button class="modal-close" id="editModalClose">✕</button>
+            </div>
+            <form class="modal-body" id="editCattleForm">
+                <div class="form-grid">
+                    <div class="form-group">
+                        <label class="form-label">Cattle ID (readonly)</label>
+                        <input type="text" class="form-input mono" id="editCattleId" readonly style="opacity:0.7;cursor:not-allowed;">
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Location *</label>
+                        <select class="form-input" id="editLocation" required>
+                            <option value="Barn A - Sector 1">Barn A - Sector 1</option>
+                            <option value="Barn A - Sector 2">Barn A - Sector 2</option>
+                            <option value="Field North">Field North</option>
+                            <option value="Field South">Field South</option>
+                            <option value="Maternity Ward">Maternity Ward</option>
+                            <option value="Medical Paddock">Medical Paddock</option>
+                            <option value="Open Pasture">Open Pasture</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Age (years) *</label>
+                        <input type="number" class="form-input" id="editAge" step="0.01" min="0" max="25" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Temperature (°C) *</label>
+                        <input type="number" class="form-input" id="editTemp" step="0.01" min="30" max="45" required>
+                        <span class="form-hint" id="editTempHint">Normal: 36.5 – 39.5°C</span>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Heartbeat (bpm) *</label>
+                        <input type="number" class="form-input" id="editHeartbeat" step="0.01" min="10" max="250" required>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Timestamp (readonly)</label>
+                        <input type="text" class="form-input mono" id="editTimestamp" readonly style="opacity:0.7;cursor:not-allowed;">
+                    </div>
+                </div>
+                <div class="form-status-preview" id="editStatusPreview">
+                    Status will be automatically computed on save
+                </div>
+                <div class="form-actions">
+                    <button type="button" class="toolbar-btn" id="editModalCancel">Cancel</button>
+                    <button type="submit" class="toolbar-btn btn-primary" style="background-color: var(--warning-color); border-color: var(--warning-color); color: #000;">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5H16.5z"/></svg>
+                        Save & Compute Status
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+    <div class="modal-overlay" id="detailModal">
+        <div class="modal lab-modal">
+            <div class="modal-header">
+                <h2 id="modalTitle">Cattle Details</h2>
+                <button class="modal-close" id="modalClose">✕</button>
+            </div>
+            <div class="modal-body" id="modalBody"></div>
+        </div>
+    </div>
+
+    <!-- Toast Container -->
+    <div class="toast-container" id="toastContainer"></div>
+
+    <script src="js/app.js"></script>
+    <script src="js/charts.js"></script>
+</body>
+</html>

@@ -1,0 +1,93 @@
+---
+# Custom PrometheusRule for Farmlytics pod alerts
+# NOTE: These rules are deployed via Terraform (modules/monitoring/main.tf)
+# This file is for documentation/reference only
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: farmlytics-pod-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: farmlytics-pod-alerts
+      rules:
+        # Fires when a pod enters CrashLoopBackOff for >5 minutes
+        - alert: PodCrashLoopBackOff
+          expr: max_over_time(kube_pod_container_status_waiting_reason{reason="CrashLoopBackOff"}[5m]) >= 1
+          for: 5m
+          labels:
+            severity: critical
+            team: farmlytics
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} is in CrashLoopBackOff"
+            description: "Pod {{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) is in CrashLoopBackOff."
+
+        # Fires immediately when a pod is OOM killed
+        - alert: PodOOMKilled
+          expr: kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+          for: 0m
+          labels:
+            severity: warning
+            team: farmlytics
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} was OOMKilled"
+            description: "Container {{ $labels.container }} was terminated due to OOM."
+
+        # Fires when a pod is Pending/Unknown for >5 minutes
+        - alert: PodNotReady
+          expr: 'min_over_time(sum by (namespace, pod) (kube_pod_status_phase{phase=~"Pending|Unknown"})[5m:]) > 0'
+          for: 5m
+          labels:
+            severity: warning
+            team: farmlytics
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} is not ready"
+
+        # Fires when desired != available replicas for >10 minutes
+        - alert: DeploymentReplicasMismatch
+          expr: kube_deployment_spec_replicas != kube_deployment_status_replicas_available
+          for: 10m
+          labels:
+            severity: warning
+            team: farmlytics
+          annotations:
+            summary: "Deployment {{ $labels.namespace }}/{{ $labels.deployment }} replicas mismatch"
+
+        # Fires when a pod restarts more than 5 times in 1 hour
+        - alert: HighPodRestartCount
+          expr: increase(kube_pod_container_status_restarts_total[1h]) > 5
+          for: 5m
+          labels:
+            severity: warning
+            team: farmlytics
+          annotations:
+            summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} restarted >5 times in 1h"
+
+        # Fires when container CPU usage exceeds 80% of its limit
+        - alert: ContainerHighCPUUsage
+          expr: >
+            (sum(rate(container_cpu_usage_seconds_total{container!=""}[5m])) by (namespace, pod, container)
+            / sum(kube_pod_container_resource_limits{resource="cpu", container!=""}) by (namespace, pod, container))
+            * 100 > 80
+          for: 10m
+          labels:
+            severity: warning
+            team: farmlytics
+          annotations:
+            summary: "Container {{ $labels.container }} in {{ $labels.pod }} using >80% CPU"
+
+        # Fires when container memory usage exceeds 85% of its limit
+        - alert: ContainerHighMemoryUsage
+          expr: >
+            (sum(container_memory_working_set_bytes{container!=""}) by (namespace, pod, container)
+            / sum(kube_pod_container_resource_limits{resource="memory", container!=""}) by (namespace, pod, container))
+            * 100 > 85
+          for: 10m
+          labels:
+            severity: warning
+            team: farmlytics
+          annotations:
+            summary: "Container {{ $labels.container }} in {{ $labels.pod }} using >85% memory"

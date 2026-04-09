@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: farmlytics-api
+  namespace: farmlytics
+  labels:
+    app: farmlytics-api
+    app.kubernetes.io/name: farmlytics-api
+    app.kubernetes.io/part-of: farmlytics
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: farmlytics-api
+  template:
+    metadata:
+      labels:
+        app: farmlytics-api
+        app.kubernetes.io/name: farmlytics-api
+    spec:
+      containers:
+        - name: api
+          image: 185863138492.dkr.ecr.ap-south-1.amazonaws.com/farmlytics-eks-cluster-api
+          ports:
+            - containerPort: 3000
+              name: http
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: api-config
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 15
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 3000
+            initialDelaySeconds: 5
+            periodSeconds: 10

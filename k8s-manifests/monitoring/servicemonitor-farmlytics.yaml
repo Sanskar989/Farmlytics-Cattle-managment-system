@@ -1,0 +1,23 @@
+---
+# ServiceMonitor for Farmlytics application pods
+# NOTE: This is deployed via Terraform (modules/monitoring/main.tf)
+# This file is for documentation/reference only
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: farmlytics-apps
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: kube-prometheus-stack
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames:
+      - farmlytics
+  selector:
+    matchLabels:
+      app.kubernetes.io/part-of: farmlytics
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

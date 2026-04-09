@@ -1,0 +1,12 @@
+---
+# Reference manifest for the monitoring namespace
+# NOTE: This namespace is created by Terraform (modules/monitoring/main.tf)
+# This file is for documentation/reference only
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    app.kubernetes.io/managed-by: terraform
+    app.kubernetes.io/part-of: farmlytics-monitoring
+    purpose: monitoring

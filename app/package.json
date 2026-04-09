@@ -1,0 +1,12 @@
+{
+    "name": "farmlytics-api",
+    "version": "1.0.0",
+    "description": "Farmlytics API Server",
+    "main": "server.js",
+    "scripts": {
+        "start": "node server.js"
+    },
+    "dependencies": {
+        "express": "^4.18.2"
+    }
+}
